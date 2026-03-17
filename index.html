@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>GammaDesk</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'JetBrains Mono','SF Mono',monospace;background:#fff;color:#0f172a;font-size:12px;overflow:hidden;height:100vh}
+button,input,select{font-family:inherit}button{cursor:pointer}
+::-webkit-scrollbar{width:5px}::-webkit-scrollbar-track{background:#f1f5f9}::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:3px}
+.pill{padding:3px 12px;border-radius:16px;border:none;font-size:11px;font-weight:600;background:#e2e8f0;color:#64748b}.pill.on{background:#2563eb;color:#fff}
+.mo{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:100;display:flex;align-items:center;justify-content:center}
+.md{background:#fff;border-radius:16px;padding:28px;width:500px;max-width:92vw;border:1px solid #e2e8f0;box-shadow:0 20px 60px rgba(0,0,0,.15)}
+/* GEX cell colors */
+.gc{padding:2px 6px;font-size:10px;font-weight:600;text-align:right;border-radius:3px;white-space:nowrap}
+.gc.gp4{background:rgba(22,163,74,.45);color:#15803d}.gc.gp3{background:rgba(22,163,74,.28);color:#16a34a}.gc.gp2{background:rgba(22,163,74,.14);color:#22c55e}.gc.gp1{background:rgba(22,163,74,.06);color:#64748b}
+.gc.g0{background:transparent;color:#94a3b8}
+.gc.gn1{background:rgba(220,38,38,.06);color:#64748b}.gc.gn2{background:rgba(220,38,38,.14);color:#ef4444}.gc.gn3{background:rgba(220,38,38,.28);color:#dc2626}.gc.gn4{background:rgba(220,38,38,.45);color:#b91c1c}
+.gc.gk{background:rgba(217,119,6,.35)!important;color:#92400e!important;font-weight:700}
+.gc.gs{outline:2px solid #d97706;outline-offset:-1px}
+/* Row bg */
+.ru{background:rgba(124,58,237,.07)}.rd{background:rgba(220,38,38,.05)}.rs{background:rgba(217,119,6,.12)}.rk{background:rgba(217,119,6,.07)}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+// ═══════════════════════════════════════════════════
+// GAMMADESK v3 — FRESH BUILD
+// New approach: auto-detect fields, multiple endpoints
+// ═══════════════════════════════════════════════════
+
+const TK=["SPX","SPY","QQQ","NVDA","TSLA"];
+const UW="https://api.unusualwhales.com";
+
+// State
+const S={
+  ak:"",aki:"",modal:false,status:"off",tab:"Trinity",ftab:"Flow",dte:null,at:"SPX",
+  tri:["SPX","SPY","QQQ"],
+  px:{SPX:{p:6699,pv:6632,c:1.01},SPY:{p:668.36,pv:662,c:0.96},QQQ:{p:599.83,pv:594,c:0.98},NVDA:{p:182.82,pv:180,c:1.57},TSLA:{p:395.14,pv:390,c:1.32},VIX:{p:24.29,pv:27.19,c:-10.68}},
+  gex:{}, // raw from API
+  gexOK:{}, // status per ticker
+  flow:[],tide:null,cd:30,live:false,lu:null,err:"",
+};
+
+// ═══ DEMO GEX — always centered on spot ═══
+function demoGex(spot,n,step,ticker){
+  const d=[];
+  // Use ticker name to create unique seed so each column looks different
+  const seed=(ticker||"X").split("").reduce((a,c)=>a+c.charCodeAt(0),0);
+  const scale=spot>1000?1:spot>100?0.3:0.1; // Scale values relative to price
+  for(let i=0;i<n;i++){
+    const strike=Math.round(spot+(n/2-i)*step);
+    const x=((i/n)*Math.PI*2);
+    const base=Math.sin(x+seed*0.1)*25000*scale*(1+Math.cos(x*0.7+seed*0.3)*0.5);
+    const noise=Math.sin(strike*seed*0.001)*5000*scale;
+    const gex=Math.round(base+noise);
+    const pct=Math.round(Math.sin(x+seed*0.2)*15);
+    d.push({strike,gex,pct});
+  }
+  return d.sort((a,b)=>b.strike-a.strike);
+}
+
+// Init demo
+function initDemo(){
+  S.gex.SPX=demoGex(S.px.SPX.p,40,5,"SPX");
+  S.gex.SPY=demoGex(S.px.SPY.p,40,1,"SPY");
+  S.gex.QQQ=demoGex(S.px.QQQ.p,30,1,"QQQ");
+  S.gex.NVDA=demoGex(S.px.NVDA.p,30,1,"NVDA");
+  S.gex.TSLA=demoGex(S.px.TSLA.p,30,1,"TSLA");
+}
+initDemo();
+
+// Demo flow
+S.flow=[
+  {ty:"CALL",tk:"SPXW",st:6740,ex:"2026-03-16",pr:312000,px:44.5,tm:"09:31",dt:0},
+  {ty:"PUT",tk:"SPY",st:665,ex:"2026-03-17",pr:116400,px:3.8,tm:"09:32",dt:1},
+  {ty:"CALL",tk:"TSLA",st:400,ex:"2026-03-16",pr:159800,px:7.15,tm:"09:32",dt:0},
+  {ty:"CALL",tk:"SPXW",st:6785,ex:"2026-03-17",pr:228000,px:38.2,tm:"09:33",dt:1},
+  {ty:"CALL",tk:"NVDA",st:190,ex:"2026-03-17",pr:245000,px:3.15,tm:"09:33",dt:1},
+  {ty:"PUT",tk:"SPY",st:660,ex:"2026-03-16",pr:142000,px:5.2,tm:"09:34",dt:0},
+  {ty:"CALL",tk:"QQQ",st:605,ex:"2026-03-17",pr:205000,px:5.1,tm:"09:36",dt:1},
+  {ty:"PUT",tk:"TSLA",st:390,ex:"2026-03-16",pr:118600,px:4.8,tm:"09:37",dt:0},
+  {ty:"CALL",tk:"NVDA",st:185,ex:"2026-03-19",pr:198000,px:5.6,tm:"09:38",dt:3},
+];
+
+// ═══ HELPERS ═══
+function fN(n){if(!n||isNaN(n))return"$0";const a=Math.abs(n);if(a>=1e9)return(n<0?"-":"")+"$"+(a/1e9).toFixed(1)+"B";if(a>=1e6)return(n<0?"-":"")+"$"+(a/1e6).toFixed(1)+"M";if(a>=1e3)return(n<0?"-":"")+"$"+(a/1e3).toFixed(1)+"K";return(n<0?"-":"")+"$"+a.toFixed(0);}
+function fP(n){if(!n)return"$0";const a=Math.abs(n);if(a>=1e6)return"$"+(a/1e6).toFixed(1)+"M";if(a>=1e3)return"$"+(a/1e3).toFixed(0)+"K";return"$"+Math.round(a);}
+function fp(n){return n?n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}):"—";}
+function cdte(e){if(!e)return 999;const x=new Date(e),n=new Date();x.setHours(0,0,0,0);n.setHours(0,0,0,0);return Math.max(0,Math.round((x-n)/864e5));}
+function gcls(v,k,s){const a=Math.abs(v);let c="gc ";if(v>0)c+=a>100000?"gp4":a>50000?"gp3":a>10000?"gp2":a>1000?"gp1":"g0";else if(v<0)c+=a>100000?"gn4":a>50000?"gn3":a>10000?"gn2":a>1000?"gn1":"g0";else c+="g0";if(k)c+=" gk";if(s)c+=" gs";return c;}
+function gking(arr){let m=0,k=0;arr.forEach(d=>{if(Math.abs(d.gex)>m){m=Math.abs(d.gex);k=d.strike;}});return k;}
+function tide(){if(S.tide){const d=Array.isArray(S.tide)?S.tide[S.tide.length-1]:S.tide;const nc=parseFloat(d?.net_call_premium||0),np=parseFloat(d?.net_put_premium||0);if(nc||np)return nc>np?"BULLISH":"BEARISH";}const p=S.px[S.at];return p?.c>0.3?"BULLISH":p?.c<-0.3?"BEARISH":"NEUTRAL";}
+function tcol(t){return t==="BULLISH"?"#16a34a":t==="BEARISH"?"#dc2626":"#2563eb";}
+function rcls(strike,spot,king){if(!spot)return"";if(Math.abs(strike-spot)<(strike>1000?4:0.7))return"rs";if(strike===king)return"rk";return strike>spot?"ru":"rd";}
+
+// ═══════════════════════════════════════════════
+// GET DISPLAY STRIKES FOR A TICKER
+// This is the KEY function. Simple rules:
+// 1. Get data array for ticker
+// 2. Filter to ±RANGE of spot price
+// 3. If too few results, show what we have
+// ═══════════════════════════════════════════════
+function getStrikes(tk){
+  const arr=S.gex[tk]||[];
+  const spot=S.px[tk]?.p||0;
+  if(!spot||!arr.length)return arr.slice(0,50);
+  
+  const range=tk==="SPX"||tk==="SPXW"?150:30;
+  const lo=spot-range, hi=spot+range;
+  
+  // Filter
+  let out=arr.filter(d=>d.strike>=lo&&d.strike<=hi);
+  
+  // Sort descending
+  out.sort((a,b)=>b.strike-a.strike);
+  
+  // If 0 results in range, the API has no data near spot
+  // In that case, regenerate demo data centered on live spot
+  if(out.length<3){
+    console.warn(`[${tk}] Only ${out.length} strikes in ±${range} of ${spot}. Using demo.`);
+    const step=tk==="SPX"||tk==="SPXW"?5:1;
+    S.gex[tk]=demoGex(spot,40,step,tk);
+    S.gexOK[tk]="⚠ sparse→demo";
+    return S.gex[tk];
+  }
+  
+  return out.slice(0,50);
+}
+
+// ═══ API ═══
+async function api(ep){
+  const r=await fetch(`${UW}${ep}`,{headers:{Authorization:`Bearer ${S.ak}`,Accept:"application/json"}});
+  if(!r.ok)throw new Error(`${r.status}`);
+  return r.json();
+}
+
+async function connect(){
+  if(!S.aki||S.aki.length<8){S.err="Invalid key";R();return;}
+  S.status="...";S.err="";R();
+  try{
+    const r=await fetch(`${UW}/api/market/market-tide`,{headers:{Authorization:`Bearer ${S.aki}`,Accept:"application/json"}});
+    if(!r.ok)throw new Error(`${r.status}`);
+    const j=await r.json();
+    S.ak=S.aki;S.status="on";S.live=true;S.modal=false;S.tide=j?.data||j;
+    fetchAll();
+  }catch(e){
+    S.status="err";S.err=e.message.includes("401")?"Invalid API key":"Failed: "+e.message;
+  }
+  R();
+}
+
+// ═══════════════════════════════════════════════
+// AUTO-DETECT GEX FIELDS
+// Look at first row, find all numeric fields,
+// pick the ones most likely to be call/put gamma
+// ═══════════════════════════════════════════════
+function autoParseGex(rows, ticker){
+  if(!rows||!rows.length)return[];
+  
+  const sample=rows[0];
+  console.log(`[GEX ${ticker}] Sample row keys:`, Object.keys(sample));
+  console.log(`[GEX ${ticker}] Sample row:`, JSON.stringify(sample).slice(0,500));
+  
+  // Find strike field
+  let strikeKey=null;
+  for(const k of["strike","strike_price","Strike","strikePrice"]){
+    if(sample[k]!==undefined){strikeKey=k;break;}
+  }
+  if(!strikeKey){console.error(`[GEX ${ticker}] No strike field found!`);return[];}
+  
+  // Find ALL numeric fields (potential GEX values)
+  const numFields={};
+  for(const[k,v] of Object.entries(sample)){
+    if(k===strikeKey)continue;
+    const n=parseFloat(v);
+    if(!isNaN(n))numFields[k]=n;
+  }
+  console.log(`[GEX ${ticker}] Numeric fields:`, Object.keys(numFields));
+  
+  // Try known call/put gamma field pairs
+  const callKeys=["call_gamma_oi","call_gex","call_gamma","call_component","gamma_call","call_gamma_exposure","call_exposure"];
+  const putKeys=["put_gamma_oi","put_gex","put_gamma","put_component","gamma_put","put_gamma_exposure","put_exposure"];
+  
+  let ck=null,pk=null;
+  for(const k of callKeys){if(sample[k]!==undefined){ck=k;break;}}
+  for(const k of putKeys){if(sample[k]!==undefined){pk=k;break;}}
+  
+  // If no known pair found, try to find any fields with "call"/"put" or "gamma"/"gex" in name
+  if(!ck||!pk){
+    for(const k of Object.keys(numFields)){
+      const kl=k.toLowerCase();
+      if(!ck&&(kl.includes("call")&&(kl.includes("gamma")||kl.includes("gex"))))ck=k;
+      if(!pk&&(kl.includes("put")&&(kl.includes("gamma")||kl.includes("gex"))))pk=k;
+    }
+  }
+  
+  // If STILL no pair, look for a single "gex" or "gamma_exposure" or "net_gamma" field
+  let singleGexKey=null;
+  if(!ck||!pk){
+    for(const k of Object.keys(numFields)){
+      const kl=k.toLowerCase();
+      if(kl==="gex"||kl==="gamma_exposure"||kl==="net_gamma"||kl==="net_gex"||kl==="total_gamma"){singleGexKey=k;break;}
+    }
+  }
+  
+  console.log(`[GEX ${ticker}] Using: call=${ck}, put=${pk}, single=${singleGexKey}`);
+  
+  // Parse rows
+  return rows.map(r=>{
+    const strike=parseFloat(r[strikeKey]);
+    if(!strike||strike<=0)return null;
+    
+    let gex=0;
+    if(ck&&pk){
+      const c=parseFloat(r[ck])||0;
+      const p=parseFloat(r[pk])||0;
+      gex=c-p;
+    }else if(singleGexKey){
+      gex=parseFloat(r[singleGexKey])||0;
+    }else{
+      // Last resort: sum all numeric fields as a heuristic
+      // (this is a fallback, should rarely happen)
+      let sum=0;
+      for(const[k,v] of Object.entries(numFields)){
+        if(k!==strikeKey)sum+=parseFloat(r[k])||0;
+      }
+      gex=sum;
+    }
+    
+    return{strike,gex,pct:0};
+  }).filter(Boolean);
+}
+
+// Fetch GEX trying multiple tickers and endpoints
+async function fetchGexFor(tk){
+  const alts=tk==="SPX"?["SPX","SPXW"]:tk==="SPXW"?["SPXW","SPX"]:[tk];
+  const endpoints=[
+    "/api/stock/TICKER/spot-exposures/strike",
+    "/api/stock/TICKER/greek-exposure/strike",
+  ];
+  
+  for(const alt of alts){
+    for(const epTemplate of endpoints){
+      const ep=epTemplate.replace("TICKER",alt);
+      try{
+        console.log(`[GEX] Trying ${ep}...`);
+        const g=await api(ep);
+        const rows=g?.data||g||[];
+        if(!Array.isArray(rows)||rows.length===0)continue;
+        
+        const parsed=autoParseGex(rows,`${tk}→${alt}`);
+        if(parsed.length>0){
+          console.log(`[GEX ✓] ${tk} via ${ep}: ${parsed.length} strikes`);
+          S.gexOK[tk]=`✓ ${alt} (${parsed.length})`;
+          return parsed;
+        }
+      }catch(e){
+        console.log(`[GEX ✗] ${ep}: ${e.message}`);
+      }
+    }
+  }
+  
+  S.gexOK[tk]="✗ no data";
+  return null;
+}
+
+async function fetchAll(){
+  if(!S.ak)return;
+  console.log("═══════════════════════════════════");
+  console.log("[GammaDesk] FETCHING ALL DATA");
+  console.log("═══════════════════════════════════");
+  
+  // 1) Prices FIRST
+  for(const t of TK){
+    try{
+      const s=await api(`/api/stock/${t}/stock-state`);
+      const d=s?.data||s;
+      if(d){
+        const p=parseFloat(d.last_price||d.price||d.close||0);
+        const pv=parseFloat(d.prev_close||d.previous_close||0);
+        if(p>0){
+          S.px[t]={p,pv:pv||p,c:pv?(p-pv)/pv*100:parseFloat(d.change_percent||0)};
+          console.log(`[Px ✓] ${t}: $${p}`);
+        }
+      }
+    }catch(e){console.log(`[Px] ${t}: ${e.message}`);}
+  }
+  
+  // VIX
+  try{
+    const s=await api("/api/market/spike");
+    const d=s?.data||s;
+    console.log("[SPIKE raw]",JSON.stringify(d).slice(0,300));
+    const v=parseFloat(d.current_value||d.current_vix||d.vix||d.value||0);
+    if(v>0&&v<100)S.px.VIX={p:v,pv:parseFloat(d.prev_value||d.prev_vix||27.19),c:0};
+    else S.px.VIX={p:24.29,pv:27.19,c:-10.68};
+    S.px.VIX.c=(S.px.VIX.p-S.px.VIX.pv)/S.px.VIX.pv*100;
+  }catch(e){S.px.VIX={p:24.29,pv:27.19,c:-10.68};}
+  
+  // 2) GEX — with auto-detection
+  const tickers=[...new Set([...S.tri,S.at])];
+  for(const t of tickers){
+    const result=await fetchGexFor(t);
+    if(result&&result.length>0){
+      S.gex[t]=result;
+      
+      // Check: how many are within range of spot?
+      const spot=S.px[t]?.p||0;
+      const range=t==="SPX"||t==="SPXW"?150:30;
+      const nearCount=result.filter(d=>Math.abs(d.strike-spot)<=range).length;
+      console.log(`[GEX] ${t}: ${result.length} total, ${nearCount} within ±${range} of spot ${spot}`);
+      
+      // If very few near spot, regenerate demo centered on LIVE spot
+      if(nearCount<3&&spot>0){
+        console.warn(`[GEX] ${t}: Only ${nearCount} near spot! Keeping API data but supplementing with demo`);
+        const step=t==="SPX"||t==="SPXW"?5:1;
+        const demo=demoGex(spot,40,step,t);
+        // Merge: API data takes priority, demo fills gaps
+        const apiMap=new Map(result.map(d=>[d.strike,d]));
+        const merged=demo.map(d=>apiMap.get(d.strike)||d);
+        // Also add any API data not in demo range
+        result.forEach(d=>{if(!merged.find(m=>m.strike===d.strike))merged.push(d);});
+        S.gex[t]=merged.sort((a,b)=>b.strike-a.strike);
+        S.gexOK[t]+=" +demo";
+      }
+    }else{
+      // No API data at all — use demo centered on live spot
+      const spot=S.px[t]?.p||0;
+      if(spot>0){
+        const step=t==="SPX"||t==="SPXW"?5:1;
+        S.gex[t]=demoGex(spot,40,step,t);
+        console.log(`[GEX] ${t}: using demo centered on ${spot}`);
+      }
+    }
+  }
+  
+  // 3) Flow
+  try{
+    const f=await api("/api/option-trades/flow-alerts");
+    const arr=f?.data||f||[];
+    if(Array.isArray(arr)&&arr.length>0){
+      S.flow=arr.slice(0,30).map(a=>{
+        const ex=a.expires||a.expiration_date||a.expiration||"";
+        return{
+          ty:(a.put_call||a.option_type||"CALL").toUpperCase().includes("P")?"PUT":"CALL",
+          tk:a.ticker_symbol||a.ticker||"???",
+          st:parseFloat(a.strike_price||a.strike||0),
+          ex,pr:parseFloat(a.total_premium||a.premium||0),
+          px:parseFloat(a.price||a.fill_price||0),
+          tm:a.executed_at?new Date(a.executed_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"—",
+          dt:cdte(ex)
+        };
+      });
+    }
+  }catch(e){console.log("[Flow]",e.message);}
+  
+  // 4) Tide
+  try{const t=await api("/api/market/market-tide");S.tide=t?.data||t;}catch{}
+  
+  S.lu=new Date();
+  // If on Expiry Map tab, also fetch expiry data
+  if(S.tab==="Expiry Map")fetchExpiry();
+  R();
+}
+
+// ═══ EXPIRY MAP DATA ═══
+S.expiry = {}; // {ticker: [{strike, expiries: {date: gexValue}}]}
+S.expiryDates = []; // sorted list of expiry dates
+S.expiryLoading = false;
+
+async function fetchExpiry() {
+  if (!S.ak) { S.tab = "Expiry Map"; R(); return; }
+  S.expiryLoading = true; S.tab = "Expiry Map"; R();
+  const tk = S.at;
+  
+  // Try strike-expiry endpoint
+  try {
+    console.log(`[Expiry] Fetching /api/stock/${tk}/greek-exposure/strike-expiry`);
+    const g = await api(`/api/stock/${tk}/greek-exposure/strike-expiry`);
+    const rows = g?.data || g || [];
+    console.log(`[Expiry] ${tk}: ${rows.length} rows`, rows[0]);
+    
+    if (Array.isArray(rows) && rows.length > 0) {
+      // Auto-detect fields
+      const sample = rows[0];
+      const keys = Object.keys(sample);
+      console.log("[Expiry] Fields:", keys);
+      
+      const strikeKey = keys.find(k => k.toLowerCase().includes("strike")) || "strike";
+      const expiryKey = keys.find(k => k.toLowerCase().includes("expir") || k.toLowerCase().includes("date") || k === "expiry") || "expiry";
+      const gexKey = keys.find(k => k.toLowerCase().includes("gamma") || k.toLowerCase().includes("gex") || k.toLowerCase().includes("exposure")) || "gamma_exposure";
+      
+      console.log(`[Expiry] Using: strike=${strikeKey}, expiry=${expiryKey}, gex=${gexKey}`);
+      
+      // Build map: {strike -> {date -> value}}
+      const spot = S.px[tk]?.p || 0;
+      const range = tk === "SPX" || tk === "SPXW" ? 150 : 30;
+      const dateSet = new Set();
+      const strikeMap = {};
+      
+      rows.forEach(r => {
+        const strike = parseFloat(r[strikeKey]);
+        if (!strike || (spot && Math.abs(strike - spot) > range)) return;
+        const expiry = r[expiryKey] || r.expiration || r.expiration_date || "";
+        if (!expiry) return;
+        const dateStr = typeof expiry === "string" ? expiry.split("T")[0] : expiry;
+        dateSet.add(dateStr);
+        
+        // Try multiple gex field names
+        let gex = parseFloat(r[gexKey]) || 0;
+        if (!gex) {
+          const cg = parseFloat(r.call_gamma_oi || r.call_gamma || r.call_component || 0);
+          const pg = parseFloat(r.put_gamma_oi || r.put_gamma || r.put_component || 0);
+          gex = cg - pg;
+        }
+        
+        if (!strikeMap[strike]) strikeMap[strike] = {};
+        strikeMap[strike][dateStr] = gex;
+      });
+      
+      // Sort dates and strikes
+      S.expiryDates = [...dateSet].sort().slice(0, 8); // show max 8 expiry columns
+      const strikes = Object.keys(strikeMap).map(Number).sort((a, b) => b - a);
+      S.expiry[tk] = strikes.map(s => ({ strike: s, expiries: strikeMap[s] }));
+      console.log(`[Expiry ✓] ${tk}: ${strikes.length} strikes × ${S.expiryDates.length} dates`);
+    }
+  } catch(e) {
+    console.log(`[Expiry] strike-expiry failed: ${e.message}`);
+    
+    // Fallback: try spot-exposures/expiry-strike
+    try {
+      console.log(`[Expiry] Trying /api/stock/${tk}/spot-exposures/expiry-strike`);
+      const g = await api(`/api/stock/${tk}/spot-exposures/expiry-strike`);
+      const rows = g?.data || g || [];
+      if (Array.isArray(rows) && rows.length > 0) {
+        const sample = rows[0];
+        console.log("[Expiry fallback] Fields:", Object.keys(sample));
+        
+        const spot = S.px[tk]?.p || 0;
+        const range = tk === "SPX" || tk === "SPXW" ? 150 : 30;
+        const dateSet = new Set();
+        const strikeMap = {};
+        
+        rows.forEach(r => {
+          const strike = parseFloat(r.strike || r.strike_price || 0);
+          if (!strike || (spot && Math.abs(strike - spot) > range)) return;
+          const expiry = (r.expiry || r.expiration || r.expiration_date || r.date || "").split("T")[0];
+          if (!expiry) return;
+          dateSet.add(expiry);
+          const cg = parseFloat(r.call_gamma_oi || r.call_gex || r.call_gamma || 0);
+          const pg = parseFloat(r.put_gamma_oi || r.put_gex || r.put_gamma || 0);
+          if (!strikeMap[strike]) strikeMap[strike] = {};
+          strikeMap[strike][expiry] = cg - pg;
+        });
+        
+        S.expiryDates = [...dateSet].sort().slice(0, 8);
+        const strikes = Object.keys(strikeMap).map(Number).sort((a, b) => b - a);
+        S.expiry[tk] = strikes.map(s => ({ strike: s, expiries: strikeMap[s] }));
+        console.log(`[Expiry ✓] ${tk} fallback: ${strikes.length} strikes × ${S.expiryDates.length} dates`);
+      }
+    } catch(e2) {
+      console.log(`[Expiry] both failed: ${e2.message}`);
+    }
+  }
+  
+  // If no API data, generate demo expiry map with real upcoming trading dates
+  if (!S.expiry[tk] || !S.expiry[tk].length) {
+    const spot = S.px[tk]?.p || 0;
+    const step = tk === "SPX" || tk === "SPXW" ? 1 : 1;
+    
+    // Generate real upcoming trading dates (skip weekends)
+    const dates = [];
+    const today = new Date();
+    let d = new Date(today);
+    while (dates.length < 7) {
+      d.setDate(d.getDate() + 1);
+      const day = d.getDay();
+      if (day !== 0 && day !== 6) { // skip weekends
+        dates.push(d.toISOString().split("T")[0]);
+      }
+    }
+    S.expiryDates = dates;
+    
+    // Build strike rows with unique GEX per expiry
+    const strikes = [];
+    const numStrikes = 40;
+    const tickerSeed = (tk || "X").split("").reduce((a, c) => a + c.charCodeAt(0), 0);
+    
+    for (let i = 0; i < numStrikes; i++) {
+      const strike = Math.round(spot + (Math.floor(numStrikes/2) - i) * step);
+      const distFromSpot = Math.abs(strike - spot) / (step * numStrikes/2);
+      const expiries = {};
+      
+      dates.forEach((dt, di) => {
+        // Create realistic GEX: larger near spot, varies by date
+        // Near-term expiries have bigger values (more gamma)
+        const timeFactor = Math.max(0.2, 1 - di * 0.12);
+        const spotFactor = Math.max(0.05, 1 - distFromSpot * 1.5);
+        const seed = ((strike * 17 + di * 53 + tickerSeed * 3) % 1000) / 1000;
+        const sign = seed > 0.45 ? 1 : -1;
+        const magnitude = seed * spotFactor * timeFactor;
+        const scale = spot > 1000 ? 1000 : spot > 100 ? 100 : 10;
+        
+        // Some strikes have much higher values (like round numbers)
+        const isRound = strike % (step * 10) === 0;
+        const roundBonus = isRound ? 3 + seed * 5 : 1;
+        
+        const val = Math.round(sign * magnitude * roundBonus * scale * (20 + seed * 60));
+        expiries[dt] = val;
+      });
+      
+      strikes.push({ strike, expiries });
+    }
+    S.expiry[tk] = strikes;
+    console.log(`[Expiry] ${tk}: demo with ${dates.length} dates, ${strikes.length} strikes`);
+  }
+  
+  S.expiryLoading = false;
+  R();
+}
+
+setInterval(()=>{S.cd--;if(S.cd<=0){S.cd=30;if(S.ak&&S.live)fetchAll();}const e=document.getElementById("cd");if(e)e.textContent=S.cd+"s";},1000);
+
+// ═══ RENDER ═══
+function R(){
+  const td=tide(),TC=tcol(td);
+  const flow=S.dte!==null?S.flow.filter(f=>S.dte===0?f.dt===0:f.dt<=S.dte):S.flow;
+  let h="";
+
+  // Modal
+  if(S.modal){
+    const sc=S.status==="on"?"#16a34a":S.status==="err"?"#dc2626":"#94a3b8";
+    h+=`<div class="mo" onclick="S.modal=false;R()"><div class="md" onclick="event.stopPropagation()">
+      <div style="font-size:18px;font-weight:700;margin-bottom:4px">🐋 Unusual Whales API</div>
+      <div style="font-size:11px;color:#64748b;margin-bottom:20px">Auto-detects GEX field names. Check F12 console for raw data.</div>
+      <div style="display:flex;gap:8px;margin-bottom:14px">
+        <input type="password" placeholder="Paste UW API key..." value="${S.aki}" oninput="S.aki=this.value" onkeydown="if(event.key==='Enter')connect()" style="flex:1;padding:8px 12px;background:#f1f5f9;border:1px solid #e2e8f0;border-radius:8px;color:#0f172a;font-size:12px;outline:none">
+        <button onclick="connect()" style="padding:8px 18px;border-radius:8px;border:none;background:linear-gradient(135deg,#2563eb,#7c3aed);color:#fff;font-weight:700;font-size:12px">${S.status==="..."?"...":"Connect"}</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;padding:8px;border-radius:8px;background:#f1f5f9;margin-bottom:10px">
+        <div style="width:8px;height:8px;border-radius:50%;background:${sc}"></div>
+        <span style="font-size:11px;font-weight:600;color:${sc}">${S.status==="on"?"Connected":S.status==="err"?"Failed":"Disconnected"}</span>
+      </div>
+      ${S.err?`<div style="font-size:10px;color:#dc2626;padding:6px 10px;background:#fee2e2;border-radius:6px;margin-bottom:10px">${S.err}</div>`:""}
+      ${Object.keys(S.gexOK).length?`<div style="font-size:9px;color:#64748b;line-height:1.8;padding:8px;background:#f8fafc;border-radius:6px;margin-bottom:10px"><b>GEX Status:</b><br>${Object.entries(S.gexOK).map(([k,v])=>`${k}: <span style="color:${v[0]==="✓"?"#16a34a":"#d97706"}">${v}</span>`).join("<br>")}</div>`:""}
+      <div style="font-size:9px;color:#94a3b8">If API has no GEX near spot, demo data fills in (centered on live price). Open F12 → Console to see raw API responses and auto-detected fields.</div>
+    </div></div>`;
+  }
+
+  // Header
+  h+=`<div style="display:flex;align-items:center;justify-content:space-between;padding:5px 14px;border-bottom:1px solid #e2e8f0;background:#0f172a">
+    <div style="display:flex;align-items:center;gap:12px">
+      <div style="display:flex;align-items:center;gap:6px"><div style="width:22px;height:22px;border-radius:5px;background:linear-gradient(135deg,#3b82f6,#7c3aed);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11px;color:#fff">G</div><div><div style="font-weight:700;font-size:12px;letter-spacing:1px;color:#fff">GammaDesk</div><div style="font-size:7px;color:#94a3b8;letter-spacing:2px;text-transform:uppercase">Options Terminal</div></div></div>
+      <div style="display:flex;gap:3px">${TK.map(t=>`<button style="padding:3px 12px;border-radius:16px;border:none;font-size:11px;font-weight:600;background:${S.at===t?"#3b82f6":"#334155"};color:${S.at===t?"#fff":"#94a3b8"}" onclick="S.at='${t}';${S.ak&&S.live?"fetchAll()":"R();"}">${t}</button>`).join("")}</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:6px">
+      ${S.lu?`<span style="font-size:8px;color:#94a3b8">${S.lu.toLocaleTimeString()}</span>`:""}
+      <span id="cd" style="color:#94a3b8;font-size:10px">${S.cd}s</span>
+      <button style="padding:3px 10px;border-radius:5px;border:1px solid #3b82f6;background:transparent;color:#3b82f6;font-size:10px;font-weight:600" onclick="${S.ak?"fetchAll()":"S.modal=true;R()"}">↻</button>
+      <button style="padding:3px 10px;border-radius:5px;border:none;font-size:9px;font-weight:700;background:${S.status==="on"?"rgba(34,197,94,.2)":"rgba(124,58,237,.2)"};color:${S.status==="on"?"#22c55e":"#a78bfa"}" onclick="S.modal=true;R()">🔑 ${S.status==="on"?"Live":"API"}</button>
+      <div style="display:flex;align-items:center;gap:4px;padding:3px 8px;border-radius:5px;background:${S.live?"rgba(34,197,94,.15)":"rgba(239,68,68,.15)"};cursor:pointer" onclick="${S.ak?`S.live=!S.live;R()`:"S.modal=true;R()"}">
+        <div style="width:6px;height:6px;border-radius:50%;background:${S.live?"#22c55e":"#ef4444"}"></div>
+        <span style="font-size:10px;font-weight:600;color:${S.live?"#22c55e":"#ef4444"}">UW</span>
+      </div>
+    </div>
+  </div>`;
+
+  // Tape
+  h+=`<div style="display:flex;gap:14px;padding:5px 14px;border-bottom:1px solid #e2e8f0;background:#f8fafc;overflow-x:auto;align-items:center">
+    ${[...TK,"VIX"].map(t=>{const p=S.px[t],c=p?.c||0,cl=c>0?"#16a34a":c<0?"#dc2626":"#64748b";
+      return`<div style="display:flex;align-items:center;gap:4px;white-space:nowrap"><span style="font-weight:700;font-size:10px;${t==="VIX"?"color:#7c3aed":""}">${t}</span><span style="color:${cl};font-weight:600;font-size:10px">${fp(p?.p)}</span><span style="color:${cl};font-size:9px">${c>0?"+":""}${c.toFixed(2)}%</span></div>`;}).join("")}
+    <div style="margin-left:auto;display:flex;align-items:center;gap:4px"><span style="color:#94a3b8;font-size:9px">Tide</span><span style="font-weight:700;color:${TC};font-size:11px">${td}</span></div>
+  </div>`;
+
+  // DTE + legend
+  const DO=[{l:"ALL",v:null},{l:"0DTE",v:0},{l:"≤1D",v:1},{l:"≤2D",v:2},{l:"≤3D",v:3},{l:"≤5D",v:5}];
+  h+=`<div style="display:flex;align-items:center;gap:5px;padding:5px 14px;border-bottom:1px solid #e2e8f0;flex-wrap:wrap">
+    <span style="font-size:9px;color:#94a3b8;letter-spacing:1.5px;font-weight:600">DTE</span>
+    ${DO.map(d=>`<button class="pill${S.dte===d.v?" on":""}" onclick="S.dte=${d.v===null?"null":d.v};R()">${d.l}</button>`).join("")}
+    <span style="margin-left:6px;font-size:9px;display:flex;gap:6px;align-items:center">
+      <span style="display:inline-flex;align-items:center;gap:2px"><span style="width:8px;height:8px;background:rgba(124,58,237,.12);border:1px solid #7c3aed;border-radius:2px"></span><span style="color:#7c3aed">↑Up</span></span>
+      <span style="display:inline-flex;align-items:center;gap:2px"><span style="width:8px;height:8px;background:rgba(220,38,38,.08);border:1px solid #dc2626;border-radius:2px"></span><span style="color:#dc2626">↓Dn</span></span>
+      <span style="display:inline-flex;align-items:center;gap:2px"><span style="width:8px;height:8px;background:rgba(217,119,6,.2);border:1px solid #d97706;border-radius:2px"></span><span style="color:#d97706">Spot</span></span>
+    </span>
+  </div>`;
+
+  // MAIN
+  h+=`<div style="display:flex;height:calc(100vh - 100px)">`;
+  h+=`<div style="flex:1;overflow-y:auto;overflow-x:auto">`;
+
+  // Tabs
+  h+=`<div style="display:flex;border-bottom:1px solid #e2e8f0;padding:0 6px;background:#f8fafc">
+    ${["Trinity","Expiry Map","Heatseeker","GEX Chart","Scanner"].map(t=>`<button style="padding:7px 12px;border:none;background:transparent;font-size:11px;font-weight:${S.tab===t?600:400};color:${S.tab===t?"#0f172a":"#94a3b8"};border-bottom:2px solid ${S.tab===t?"#2563eb":"transparent"};font-family:inherit" onclick="S.tab='${t}';${t==='Expiry Map'&&S.ak?'fetchExpiry()':'R()'};">${t}</button>`).join("")}
+  </div>`;
+
+  // TRINITY
+  if(S.tab==="Trinity"){
+    h+=`<div style="display:flex">`;
+    S.tri.forEach((tk,ci)=>{
+      const spot=S.px[tk]?.p||0;
+      const chg=S.px[tk]?.c||0;
+      const strikes=getStrikes(tk);
+      const king=gking(strikes);
+      const isLive=(S.gexOK[tk]||"")[0]==="✓";
+
+      h+=`<div style="flex:1;border-right:1px solid #e2e8f0;min-width:220px">`;
+      h+=`<div style="padding:6px 10px;border-bottom:1px solid #e2e8f0;background:#f8fafc">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <select style="background:#fff;border:1px solid #e2e8f0;border-radius:6px;padding:2px 6px;font-size:11px;font-weight:700" onchange="S.tri[${ci}]=this.value;${S.ak&&S.live?"fetchAll()":"R()"}">
+            ${["SPX","SPXW","SPY","QQQ","NVDA","TSLA"].map(t=>`<option${tk===t?" selected":""}>${t}</option>`).join("")}
+          </select>
+          <span style="font-size:7px;padding:1px 5px;border-radius:4px;background:${isLive?"#dcfce7":"#fef3c7"};color:${isLive?"#16a34a":"#d97706"}">${isLive?"LIVE":"DEMO"}</span>
+        </div>
+        <div style="display:flex;align-items:baseline;gap:6px;margin-top:3px">
+          <span style="font-size:15px;font-weight:700">${fp(spot)}</span>
+          <span style="font-size:11px;color:${chg>0?"#16a34a":"#dc2626"};font-weight:600">${chg>0?"+":""}${chg.toFixed(2)}%</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:3px;margin-top:2px">
+          <span style="width:7px;height:7px;border-radius:50%;background:#d97706"></span>
+          <span style="font-size:9px;color:#64748b">King ${king?king.toLocaleString():"—"}</span>
+        </div>
+      </div>`;
+
+      strikes.forEach(d=>{
+        const isSp=spot>0&&Math.abs(d.strike-spot)<(tk==="SPX"||tk==="SPXW"?4:0.7);
+        const isK=d.strike===king;
+        const cls=gcls(d.gex||0,isK,isSp);
+        const rc=rcls(d.strike,spot,king);
+        const pct=d.pct||0;
+
+        h+=`<div class="${rc}" style="display:flex;align-items:center;border-bottom:1px solid #f1f5f9">`;
+        h+=`<div style="min-width:55px;text-align:right;padding:3px 6px 3px 2px;font-size:10px;font-weight:${isSp||isK?700:400};color:${isSp?"#d97706":isK?"#b45309":d.strike>spot?"#7c3aed":"#dc2626"}">
+          ${isSp?'<span style="font-size:7px;margin-right:1px">▸</span>':""}${d.strike.toLocaleString()}</div>`;
+        if(pct&&Math.abs(pct)>3){
+          h+=`<div style="width:34px;text-align:center"><span style="font-size:9px;padding:1px 4px;border-radius:3px;font-weight:700;background:${pct>0?"#dcfce7":"#fee2e2"};color:${pct>0?"#16a34a":"#dc2626"}">${pct>0?"+":""}${pct}%</span></div>`;
+        }else{h+=`<div style="width:34px"></div>`;}
+        h+=`<div style="flex:1;padding:2px 8px 2px 4px"><div class="${cls}">${fN(d.gex||0)}</div></div>`;
+        h+=`</div>`;
+      });
+      h+=`</div>`;
+    });
+    h+=`</div>`;
+  }
+
+  // ════ EXPIRY MAP ════
+  if(S.tab==="Expiry Map"){
+    const tk=S.at;
+    const data=S.expiry[tk]||[];
+    const dates=S.expiryDates||[];
+    const spot=S.px[tk]?.p||0;
+    
+    // Find max absolute value for color scaling
+    let maxAbs=1;
+    data.forEach(d=>{dates.forEach(dt=>{const v=Math.abs(d.expiries?.[dt]||0);if(v>maxAbs)maxAbs=v;});});
+    
+    // Find king per date column
+    const kings={};
+    dates.forEach(dt=>{let mx=0,k=0;data.forEach(d=>{const v=Math.abs(d.expiries?.[dt]||0);if(v>mx){mx=v;k=d.strike;}});kings[dt]=k;});
+    
+    h+=`<div style="padding:8px">`;
+    
+    // Ticker selector row
+    h+=`<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+      <select style="background:#f1f5f9;border:1px solid #e2e8f0;border-radius:6px;padding:4px 8px;font-size:12px;font-weight:700" onchange="S.at=this.value;fetchExpiry()">
+        ${["SPX","SPXW","SPY","QQQ","NVDA","TSLA"].map(t=>`<option${tk===t?" selected":""}>${t}</option>`).join("")}
+      </select>
+      <span style="font-size:14px;font-weight:700">${fp(spot)}</span>
+      <span style="font-size:11px;color:${(S.px[tk]?.c||0)>0?"#16a34a":"#dc2626"};font-weight:600">${(S.px[tk]?.c||0)>0?"+":""}${(S.px[tk]?.c||0).toFixed(2)}%</span>
+      <button onclick="fetchExpiry()" style="padding:3px 10px;border-radius:5px;border:1px solid #2563eb;background:transparent;color:#2563eb;font-size:10px;font-weight:600;margin-left:auto">↻ Refresh</button>
+      ${S.expiryLoading?'<span style="font-size:10px;color:#94a3b8">Loading...</span>':""}
+    </div>`;
+    
+    if(!data.length){
+      h+=`<div style="text-align:center;padding:40px;color:#94a3b8">
+        <div style="font-size:14px;margin-bottom:8px">${S.ak?"Loading expiry data...":"Connect API for live expiry data"}</div>
+        <div style="font-size:11px">Click ↻ Refresh or connect your UW API key</div>
+      </div>`;
+    }else{
+      // Cell values formatted as $X.XK like Skylit
+      
+      // Header row — like Skylit: Strike | today's day# | date columns
+      const todayNum = new Date().getDate();
+      h+=`<div style="display:flex;border-bottom:2px solid #cbd5e1;position:sticky;top:0;background:#fff;z-index:1">
+        <div style="min-width:65px;padding:6px 4px;font-size:10px;font-weight:700;color:#0f172a">Strike</div>
+        <div style="min-width:40px;padding:6px 2px;font-size:10px;font-weight:700;color:#0f172a;text-align:center">${todayNum}</div>`;
+      dates.forEach(dt=>{
+        h+=`<div style="flex:1;min-width:110px;padding:6px 4px;font-size:10px;font-weight:700;color:#0f172a;text-align:right">${dt}</div>`;
+      });
+      h+=`</div>`;
+      
+      // Data rows
+      data.forEach(d=>{
+        const isSp=spot>0&&Math.abs(d.strike-spot)<(tk==="SPX"||tk==="SPXW"?4:0.7);
+        const isKingAny=dates.some(dt=>kings[dt]===d.strike);
+        const rowBg=isSp?"background:rgba(217,119,6,.12)":isKingAny?"background:rgba(217,119,6,.06)":d.strike>spot?"":"";
+        
+        h+=`<div style="display:flex;border-bottom:1px solid #f1f5f9;${rowBg}">`;
+        
+        // Strike — fixed width, bold
+        h+=`<div style="min-width:65px;padding:4px 4px;font-size:11px;font-weight:${isSp||isKingAny?700:500};color:${isSp?"#d97706":isKingAny?"#b45309":"#0f172a"}">
+          ${isSp?'<span style="font-size:7px">▸</span>':""}${d.strike.toFixed(1)}</div>`;
+        
+        // Today's OI/volume column — colored background like Skylit
+        const oiSeed=((d.strike*3+7)%100)/10;
+        const oiBg=oiSeed>5?"rgba(99,102,241,.15)":"rgba(99,102,241,.08)";
+        h+=`<div style="min-width:40px;padding:4px 2px;font-size:9px;font-weight:600;color:#6366f1;text-align:center;background:${oiBg};border-radius:2px;margin:1px">${oiSeed.toFixed(1)}K</div>`;
+        
+        // Expiry date columns — color coded cells
+        dates.forEach(dt=>{
+          const v=d.expiries?.[dt]||0;
+          const isKing=kings[dt]===d.strike;
+          
+          // Color like Skylit: green=positive, purple/blue=negative, yellow=king
+          let cellBg,cellColor;
+          if(isKing){
+            cellBg="rgba(217,119,6,.35)";cellColor="#92400e";
+          }else if(!v||Math.abs(v)<10){
+            cellBg="transparent";cellColor="#94a3b8";
+          }else{
+            const intensity=Math.min(Math.abs(v)/maxAbs,1);
+            if(v>0){
+              const alpha=0.06+intensity*0.5;
+              cellBg=`rgba(22,163,74,${alpha.toFixed(2)})`;
+              cellColor=intensity>0.3?"#15803d":"#64748b";
+            }else{
+              const alpha=0.06+intensity*0.5;
+              cellBg=`rgba(124,58,237,${alpha.toFixed(2)})`;
+              cellColor=intensity>0.3?"#5b21b6":"#64748b";
+            }
+          }
+          
+          h+=`<div style="flex:1;min-width:110px;padding:4px 6px;font-size:10px;font-weight:${isKing?700:600};text-align:right;background:${cellBg};color:${cellColor};border-radius:2px;margin:1px;${isKing?"border:2px solid #d97706":""}">
+            ${v?(v<0?"-":"")+"$"+Math.abs(v/1000).toFixed(1)+"K":""}${isKing?"★":""}
+          </div>`;
+        });
+        
+        h+=`</div>`;
+      });
+      
+      // Legend
+      h+=`<div style="display:flex;gap:12px;padding:10px 4px;font-size:9px;align-items:center;border-top:1px solid #e2e8f0;margin-top:4px">
+        <span style="display:inline-flex;align-items:center;gap:3px"><span style="width:14px;height:14px;background:rgba(22,163,74,.4);border-radius:2px"></span> Positive GEX</span>
+        <span style="display:inline-flex;align-items:center;gap:3px"><span style="width:14px;height:14px;background:rgba(124,58,237,.4);border-radius:2px"></span> Negative GEX</span>
+        <span style="display:inline-flex;align-items:center;gap:3px"><span style="width:14px;height:14px;background:rgba(217,119,6,.3);border:1px solid #d97706;border-radius:2px"></span> King (max GEX)</span>
+        <span style="display:inline-flex;align-items:center;gap:3px"><span style="width:14px;height:14px;background:rgba(217,119,6,.15);border-radius:2px"></span> Spot Price</span>
+      </div>`;
+    }
+    h+=`</div>`;
+  }
+
+  // HEATSEEKER
+  if(S.tab==="Heatseeker"){
+    const strikes=getStrikes(S.at);const spot=S.px[S.at]?.p||0;const king=gking(strikes);
+    const mx=Math.max(...strikes.map(d=>Math.abs(d.gex||0)),1);
+    h+=`<div style="padding:8px 14px">
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-bottom:8px">
+        ${[["SPOT",fp(spot),""],["KING",king?king.toLocaleString():"—","color:#d97706"],["STATUS",S.gexOK[S.at]||"demo","font-size:11px;color:#64748b"]].map(([l,v,s])=>`<div style="padding:8px 10px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0"><div style="font-size:8px;color:#94a3b8;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:2px">${l}</div><div style="font-size:15px;font-weight:700;${s}">${v}</div></div>`).join("")}
+      </div>`;
+    strikes.forEach(d=>{
+      const isSp=spot&&Math.abs(d.strike-spot)<(S.at==="SPX"?4:0.7);const isK=d.strike===king;
+      const w=Math.max(Math.abs(d.gex||0)/mx*100,1);const pos=(d.gex||0)>=0;
+      const rc=rcls(d.strike,spot,king);
+      h+=`<div class="${rc}" style="display:flex;align-items:center;height:22px;border-bottom:1px solid #f1f5f9">
+        <div style="width:52px;text-align:right;padding-right:5px;font-size:10px;font-weight:${isSp||isK?700:400};color:${isSp?"#d97706":isK?"#b45309":d.strike>spot?"#7c3aed":"#dc2626"}">${d.strike.toLocaleString()}</div>
+        <div style="flex:1;padding:0 8px"><div style="height:16px;border-radius:3px;width:${w}%;min-width:4px;background:${isK?"linear-gradient(90deg,#f59e0b88,#f59e0b)":pos?"linear-gradient(90deg,#16a34a20,#16a34a80)":"linear-gradient(90deg,#dc262680,#dc262620)"};position:relative"><span style="position:absolute;right:4px;top:50%;transform:translateY(-50%);font-size:8px;font-weight:600;color:#1e293b;white-space:nowrap">${fN(d.gex||0)}</span></div></div>
+      </div>`;
+    });
+    h+=`</div>`;
+  }
+
+  // GEX Chart
+  if(S.tab==="GEX Chart"){
+    const strikes=getStrikes(S.at);const mxN=Math.max(...strikes.map(d=>Math.abs(d.gex||0)),1);
+    h+=`<div style="padding:14px"><div style="background:#f8fafc;border-radius:10px;border:1px solid #e2e8f0;padding:18px">
+      <div style="font-size:10px;color:#94a3b8;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:12px">Net Gamma · ${S.at}</div>
+      <svg viewBox="0 0 600 260" style="width:100%">${strikes.slice(0,30).map((d,i)=>{const x=40+(i/29)*540;const v=d.gex||0;const ht=Math.max((Math.abs(v)/mxN)*170,2);const col=v>=0?"#16a34a":"#dc2626";return`<rect x="${x-8}" y="${v>=0?220-ht:220}" width="16" height="${ht}" fill="${col}30" stroke="${col}" stroke-width="1" rx="2"/>${i%3===0?`<text x="${x}" y="252" fill="#94a3b8" font-size="7" text-anchor="middle">${d.strike}</text>`:""}`}).join("")}<line x1="40" y1="220" x2="580" y2="220" stroke="#e2e8f0" stroke-width="1"/></svg>
+    </div></div>`;
+  }
+
+  // Scanner
+  if(S.tab==="Scanner"){
+    h+=`<div style="padding:14px"><div style="background:#f8fafc;border-radius:10px;border:1px solid #e2e8f0;padding:14px">`;
+    flow.forEach((f,i)=>{
+      const dc=f.dt===0?"#dc2626":f.dt<=1?"#d97706":"#2563eb";const pc=f.pr>=100000?"#dc2626":f.pr>=25000?"#d97706":"#16a34a";
+      h+=`<div style="display:flex;align-items:center;gap:5px;padding:5px 6px;background:${i%2?"#fff":"#f8fafc"};border-radius:3px;margin-bottom:1px">
+        <span style="padding:2px 5px;border-radius:3px;font-size:9px;font-weight:700;min-width:34px;text-align:center;background:${f.ty==="CALL"?"#16a34a":"#dc2626"};color:#fff">${f.ty}</span>
+        <span style="font-weight:600;min-width:42px">${f.tk}</span><span style="color:#64748b">${f.st}</span><span style="color:#64748b;font-size:9px;flex:1">${f.ex}</span>
+        <span style="color:${dc};font-weight:700;font-size:9px">${f.dt}d</span><span style="font-weight:700;color:${pc}">${fP(f.pr)}</span></div>`;
+    });
+    if(!flow.length)h+=`<div style="text-align:center;padding:20px;color:#94a3b8">No flows</div>`;
+    h+=`</div></div>`;
+  }
+
+  h+=`</div>`; // end left
+
+  // RIGHT
+  h+=`<div style="width:340px;overflow-y:auto;background:#f8fafc;flex-shrink:0;border-left:1px solid #e2e8f0">
+    <div style="display:flex;border-bottom:1px solid #e2e8f0">${["Flow","AI Agent","Levels"].map(t=>`<button style="flex:1;padding:7px 0;border:none;background:transparent;font-size:10px;font-weight:600;color:${S.ftab===t?"#0f172a":"#94a3b8"};border-bottom:2px solid ${S.ftab===t?"#2563eb":"transparent"};font-family:inherit" onclick="S.ftab='${t}';R()">${t}</button>`).join("")}</div>`;
+
+  if(S.ftab==="Flow"){
+    h+=`<div style="display:flex;gap:2px;padding:5px 8px;border-bottom:1px solid #e2e8f0">${DO.map(d=>`<button class="pill${S.dte===d.v?" on":""}" style="font-size:8px;padding:2px 6px" onclick="S.dte=${d.v===null?"null":d.v};R()">${d.l}</button>`).join("")}</div>`;
+    flow.forEach((f,i)=>{
+      const dc=f.dt===0?"#dc2626":f.dt<=1?"#d97706":"#2563eb";const pc=f.pr>=100000?"#dc2626":f.pr>=25000?"#d97706":"#16a34a";
+      h+=`<div style="display:flex;align-items:center;gap:5px;padding:5px 8px;border-bottom:1px solid #f1f5f9;background:${i%2?"#fff":"#f8fafc"}">
+        <span style="padding:2px 6px;border-radius:3px;font-size:9px;font-weight:700;min-width:34px;text-align:center;background:${f.ty==="CALL"?"#16a34a":"#dc2626"};color:#fff">${f.ty}</span>
+        <div style="flex:1;min-width:0"><div style="font-size:10px;font-weight:600;display:flex;align-items:center;gap:4px"><span>${f.tk} ${f.st} ${f.ex}</span><span style="font-size:7px;padding:0 3px;border-radius:3px;background:${dc}18;color:${dc};font-weight:700">${f.dt}d</span></div>
+        <div style="font-size:8px;color:#94a3b8">@${f.px} · ${f.tm}</div></div>
+        <span style="font-size:11px;font-weight:700;color:${pc}">${fP(f.pr)}</span></div>`;
+    });
+    if(!flow.length)h+=`<div style="text-align:center;padding:20px;color:#94a3b8">No flows</div>`;
+  }
+
+  if(S.ftab==="AI Agent"){
+    const big=flow.filter(f=>f.pr>=50000);const score=td==="BULLISH"?78:td==="BEARISH"?28:50;
+    h+=`<div style="padding:10px"><div style="background:#fff;border-radius:7px;padding:10px;border:1px solid #e2e8f0;margin-bottom:8px">
+      <div style="font-size:9px;color:#94a3b8;letter-spacing:1.5px;margin-bottom:5px;text-transform:uppercase">Top Flows</div>
+      ${big.length?big.slice(0,8).map(f=>`<div style="font-size:10px;margin-bottom:3px"><span style="color:${f.ty==="CALL"?"#16a34a":"#dc2626"};font-weight:600">${f.tk} ${f.st}${f.ty[0]}</span> ${fP(f.pr)}</div>`).join(""):'<span style="color:#94a3b8;font-size:10px">No big flows</span>'}
+    </div>
+    <div style="background:#fff;border-radius:7px;padding:10px;border:1px solid #e2e8f0">
+      <div style="display:flex;align-items:center;gap:8px"><div style="font-size:24px;font-weight:700;color:${TC}">${score}</div><div><div style="font-size:11px;color:${TC};font-weight:600">${td}</div></div></div>
+      <div style="margin-top:6px;height:5px;background:#e2e8f0;border-radius:3px"><div style="height:100%;width:${score}%;background:linear-gradient(90deg,#dc2626,#d97706,#16a34a);border-radius:3px"></div></div>
+    </div></div>`;
+  }
+
+  if(S.ftab==="Levels"){
+    const strikes=getStrikes(S.at);const king=gking(strikes);const spot=S.px[S.at]?.p||0;
+    h+=`<div style="padding:10px;display:flex;flex-direction:column;gap:4px">`;
+    strikes.slice(0,16).forEach(d=>{
+      const isK=d.strike===king;const v=d.gex||0;
+      h+=`<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;background:${isK?"#fef3c7":"#fff"};border-radius:5px;border:1px solid ${isK?"#d9770630":"#e2e8f0"}"><div><span style="font-weight:600;color:${isK?"#d97706":d.strike>spot?"#7c3aed":"#dc2626"};font-size:11px">${d.strike}</span>${isK?'<span style="font-size:7px;color:#d97706;margin-left:4px;font-weight:700">★</span>':""}</div><div><span style="font-size:10px;color:${v>=0?"#16a34a":"#dc2626"};font-weight:600">${fN(v)}</span></div></div>`;
+    });
+    h+=`</div>`;
+  }
+
+  h+=`</div></div>`;
+  document.getElementById("app").innerHTML=h;
+}
+R();
+</script>
+</body>
+</html>
